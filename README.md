@@ -46,7 +46,7 @@ of sampling data on falling clock edge, this adapter uses rising edge as all the
 In particular, with a KVM switch this was within as little as 3µs from falling edge!
 
 Resistors R8 and R9 form voltage divider for analog comparator positive input pin. R7 is used as a shunt resistor for current detection, voltage after it goes to
-comparator's negative input pin. Comparator's output is monitored by interrupt from timer 0 every 100µs, and if there's overcurrent for 1ms, power to PS/2 is shut down.
+comparator's negative input pin. Comparator's output is monitored by interrupt from timer 0 every 100µs, and if there's overcurrent for 3ms, power to PS/2 is shut down.
 
 RTS and DTR signals to pins PB2 and PB3 are monitored with pin change interrupt. When either of them goes down and then back up, mouse detection characters are sent if
 mouse is connected.

@@ -37,6 +37,7 @@ static uint8_t sampleRate = 0;
 static uint8_t resolution = 0;
 static uint8_t highSpeedUart = 0;
 
+volatile static uint8_t skipped = 0;
 volatile static uint8_t mergePackets = 0;
 static char previous4thByte = 0;
 volatile static uint8_t previousButtons = 0;
@@ -135,7 +136,6 @@ static void sendPacket(uint8_t buttons, int8_t xMovement, int8_t yMovement, uint
 static void handleStream(char c) {
 	rxArray[bytesReceived] = c;
 	bytesReceived++;
-	static uint8_t skipped = 0;
 	if (bytesReceived == 2 && rxArray[0] == 0xAA && rxArray[1] == 0) {
 		//this is a workaround for KVM switches that apparently decide to
 		//regularly reset in the middle of normal operation.
@@ -167,10 +167,13 @@ static void handleStream(char c) {
 			previousXMovement += xMovement;
 			previousYMovement += yMovement;
 			previousButtons |= buttons;
-			mergePackets = 1;
 			skipped = 1;
 			// a callback is needed so that the last packet will be sent after tx is complete
-			setCallback(&sendPacket);
+			// if using a wheel mouse, do this after fourth packet has arrived
+			if (mouseType == '3') {
+				mergePackets = 1;
+				setCallback(&sendPacket);
+			}
 		}
 		else {
 			sendPacket(buttons, xMovement, yMovement, 0);
@@ -179,9 +182,9 @@ static void handleStream(char c) {
 	else if (bytesReceived == 4) {
 		bytesReceived = 0;
 		
-		// it's possible that wheel movement data is lost if the packet had been sent to serial
-		// after 3rd byte had been received but before 4th byte arrived. this can happen only
-		// when merging packets as a KVM workaround
+		// it's possible that wheel movement data is received after packet has been sent
+		// to serial. this can happen when serial transmission is complete after 3rd byte
+		// has been received. this can only happen when merging packets as a KVM workaround
 		if (skipped) {
 			int8_t wheelMovement = 0;
 		
@@ -191,7 +194,10 @@ static void handleStream(char c) {
 			else
 				wheelMovement = (int8_t)(rxArray[3] & 0x07);
 			previousZMovement += wheelMovement;
+			
 			skipped = 0;
+			mergePackets = 1;
+			setCallback(&sendPacket);
 			return;
 		}
 		
@@ -389,10 +395,21 @@ void ps2_init(uint8_t sampleRate_, uint8_t resolution_, uint8_t highSpeedUart_) 
 	handleRxByte = &handleInit;
 }
 
+void clearPS2PacketData() {
+	bytesReceived = 0;
+	firstByteReceived = 0;
+	previousButtons = 0;
+	previousXMovement = 0;
+	previousYMovement = 0;
+	previousZMovement = 0;
+	mergePackets = 0;
+	skipped = 0;
+	setCallback(0);
+}
+
 void resetMouse() {
 	mouseType = 0;
-	firstByteReceived = 0;
-	bytesReceived = 0;
+	clearPS2PacketData();
 	empty(&ps2TxBuf);
 	
 	//stop timer1
@@ -465,8 +482,7 @@ ISR(USI_OVERFLOW_vect) {
 
 ISR(TIMER1_COMPA_vect) {
 	//discard previous bytes after 2s...
-	bytesReceived = 0;
-	firstByteReceived = 0;
+	clearPS2PacketData();
 	
 	// send enable data reporting to check if mouse is still attached,
 	// as it shouldn't do anything except make mouse reply an ack
@@ -476,13 +492,8 @@ ISR(TIMER1_COMPA_vect) {
 ISR(TIMER1_COMPB_vect) {
 	//discard previous bytes if KVM decided to reset in the middle of
 	//operation
-	bytesReceived = 0;
-	firstByteReceived = 0;
-	previousButtons = 0;
-	previousXMovement = 0;
-	previousYMovement = 0;
-	mergePackets = 0;
-	setCallback(0);
+	clearPS2PacketData();
+	
 	//disable interrupt for KVM workaround
 	TIMSK &= ~(1 << OCIE1B);
 	handleInit(0);

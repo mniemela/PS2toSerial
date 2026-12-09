@@ -111,7 +111,7 @@ ISR(TIMER0_COMPA_vect) {
 			counter--;
 	}
 	
-	// turn power off after 1ms of overcurrent
-	if (counter > 10)
+	// turn power off after 3ms of overcurrent
+	if (counter > 30)
 		PORTB = PORTB | (1<<PB4);
 }

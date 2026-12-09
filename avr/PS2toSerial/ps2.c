@@ -166,7 +166,9 @@ static void handleStream(char c) {
 			previousButtons |= buttons;
 			skipped = 1;
 			// a callback is needed so that the last packet will be sent after tx is complete
-			setCallback(&sendPacket);
+			// if using a wheel mouse, do this after fourth packet has arrived
+			if (mouseType == '3')
+				setCallback(&sendPacket);
 		}
 		else {
 			sendPacket(buttons, xMovement, yMovement, 0);
@@ -184,6 +186,7 @@ static void handleStream(char c) {
 			else
 				wheelMovement = (int8_t)(rxArray[3] & 0x07);
 			previousZMovement += wheelMovement;
+			setCallback(&sendPacket);
 			return;
 		}
 		
@@ -378,10 +381,20 @@ void ps2_init(uint8_t sampleRate_) {
 	handleRxByte = &handleInit;
 }
 
+void clearPS2PacketData() {
+	bytesReceived = 0;
+	firstByteReceived = 0;
+	previousButtons = 0;
+	previousXMovement = 0;
+	previousYMovement = 0;
+	previousZMovement = 0;
+	skipped = 0;
+	setCallback(0);
+}
+
 void resetMouse() {
 	mouseType = 0;
-	firstByteReceived = 0;
-	bytesReceived = 0;
+	clearPS2PacketData();
 	empty(&ps2TxBuf);
 	
 	//stop timer1
@@ -454,8 +467,7 @@ ISR(USI_OVERFLOW_vect) {
 
 ISR(TIMER1_COMPA_vect) {
 	//discard previous bytes after 2s...
-	bytesReceived = 0;
-	firstByteReceived = 0;
+	clearPS2PacketData();
 	
 	// send enable data reporting to check if mouse is still attached,
 	// as it shouldn't do anything except make mouse reply an ack
@@ -465,13 +477,7 @@ ISR(TIMER1_COMPA_vect) {
 ISR(TIMER1_COMPB_vect) {
 	//discard previous bytes if KVM decided to reset in the middle of
 	//operation
-	bytesReceived = 0;
-	firstByteReceived = 0;
-	previousButtons = 0;
-	previousXMovement = 0;
-	previousYMovement = 0;
-	skipped = 0;
-	setCallback(0);
+	clearPS2PacketData();
 	//disable interrupt for KVM workaround
 	TIMSK &= ~(1 << OCIE1B);
 	handleInit(0);

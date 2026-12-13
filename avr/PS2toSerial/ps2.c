@@ -28,11 +28,11 @@ static void (*handleRxByte)(char);
 static void handleRx();
 static void handleResponse(char);
 
-static char mouseType = 0;
-static uint8_t firstByteReceived = 0;
+volatile static char mouseType = 0;
+volatile static uint8_t firstByteReceived = 0;
 static char parityAndStopBits;
 static char previousSentByte;
-static uint8_t bytesReceived = 0;
+volatile static uint8_t bytesReceived = 0;
 static uint8_t sampleRate = 0;
 static uint8_t resolution = 0;
 static uint8_t highSpeedUart = 0;
@@ -41,9 +41,9 @@ volatile static uint8_t skipped = 0;
 volatile static uint8_t mergePackets = 0;
 static char previous4thByte = 0;
 volatile static uint8_t previousButtons = 0;
-volatile static uint16_t previousXMovement = 0;
-volatile static uint16_t previousYMovement = 0;
-volatile static uint8_t previousZMovement = 0;
+volatile static int16_t previousXMovement = 0;
+volatile static int16_t previousYMovement = 0;
+volatile static int8_t previousZMovement = 0;
 
 static inline char reverse(char byte) {
 	uint8_t maskUp = 0x01;
@@ -95,19 +95,22 @@ static inline char truncateTo4BitInt(int8_t value) {
 }
 
 static void sendPacket(uint8_t buttons, int8_t xMovement, int8_t yMovement, uint8_t asCallback) {
-
+	int16_t accumulatedX = previousXMovement;
+	int16_t accumulatedY = previousYMovement;
+	int8_t accumulatedZ = previousZMovement;
+	uint8_t accumulatedButtons = previousButtons;
+	
+	previousXMovement = 0;
+	previousYMovement = 0;
+	previousZMovement = 0;
+	previousButtons = 0;
+	
 	//enable interrupts so that this won't mess up anything timing-critical
 	sei();
 
-	if (mergePackets) {
-		buttons |= previousButtons;
-		xMovement = truncateTo8BitInt(previousXMovement + xMovement);
-		yMovement = truncateTo8BitInt(previousYMovement + yMovement);
-		previousXMovement = 0;
-		previousYMovement = 0;
-		if (mouseType == '3')
-			previousButtons = 0;
-	}
+	buttons |= accumulatedButtons;
+	xMovement = accumulatedX ? truncateTo8BitInt(accumulatedX + xMovement) : xMovement;
+	yMovement = accumulatedY ? truncateTo8BitInt(accumulatedY + yMovement) : yMovement;
 	
 	char byte1 = (1<<6) | ((buttons & 0x01)<<5) | ((buttons & 0x02)<<3) | (((char)yMovement & 0xC0)>>4) | (((char)xMovement & 0xC0)>>6);
 	char byte2 = xMovement & 0x3F;
@@ -117,19 +120,16 @@ static void sendPacket(uint8_t buttons, int8_t xMovement, int8_t yMovement, uint
 	addTxData(byte1);
 	addTxData(byte2);
 	addTxData(byte3);
-			
+
 	if (mouseType == '3' && (byte4 || previous4thByte)) {
 		addTxData(byte4);
 		previous4thByte = byte4;
 	}
 	else if (mouseType == 'Z' && asCallback) {
 		// need to add fourth packet if using wheel mouse
-		addTxData(byte4 | truncateTo4BitInt(previousZMovement));
-		previousZMovement = 0;
-		previousButtons = 0;
+		addTxData(byte4 | truncateTo4BitInt(accumulatedZ));
 	}
 	startTx();
-	setCallback(0);
 	mergePackets = 0;
 }
 
@@ -142,7 +142,7 @@ static void handleStream(char c) {
 		//in theory these could be part of a normal movement packet,
 		//so we need to wait a bit to see whether next byte comes
 		
-		TIFR |= 1 << OCF1B;
+		TIFR = 1 << OCF1B;
 		TIMSK |= 1 << OCIE1B;
 	}
 	else if (bytesReceived == 3) {
@@ -253,6 +253,7 @@ static void handleTxEnd() {
 static void handleTx2ndByte() {
 	USIDR = parityAndStopBits;
 	//set counter so it overflows after remaining bits and clear overflow flags
+	//there's 3 clock edges until parity and stop bits have been sent
 	USISR = (1<<USISIF) | (1<<USIOIF) | 13;
 	handleOverflow = &handleTxEnd;
 }
@@ -312,6 +313,7 @@ static void startPs2Tx(char c) {
 	PORTB = PORTB | (1<<PB5);
 	
 	//clear status flags and counter, enable overflow interrupt
+	//there's 16 clock edges until all data bits have been sent
 	USISR = (1<<USISIF) | (1<<USIOIF);
 	USICR = (1<<USIOIE) | (1<<USIWM1) | (1<<USICS1);
 	handleOverflow = &handleTx2ndByte;
@@ -402,6 +404,7 @@ void clearPS2PacketData() {
 	previousXMovement = 0;
 	previousYMovement = 0;
 	previousZMovement = 0;
+	previous4thByte = 0;
 	mergePackets = 0;
 	skipped = 0;
 	setCallback(0);
@@ -437,7 +440,8 @@ static void handleRx() {
 	if (firstByteReceived) {
 		//clear timer1 counter as mouse is alive
 		TCNT1 = 0;
-		//second byte still has most significant bit, parity and stop bit in it
+		//first byte has start bit and data bits 0-6
+		//second byte has most significant bit, parity and stop bit in it
 		char secondByte = USIDR;
 		char receivedData = (previousByte << 1) + ((secondByte & 0x04) >> 2);
 		clearFlagsEnableStartConditionDetection();
@@ -456,6 +460,7 @@ static void handleRx() {
 		}
 	} else {
 		//set counter so it overflows after remaining bits and clear overflow flags
+		//there are 6 clock edges left, so 10 + 6 will cause an overflow interrupt
 		USISR = (1<<USISIF) | (1<<USIOIF) | 10;
 		previousByte = USIDR;
 		firstByteReceived = 1;

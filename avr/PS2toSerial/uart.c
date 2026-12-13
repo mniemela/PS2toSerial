@@ -39,7 +39,10 @@ void uart_init(uint8_t highSpeedMode) {
 }
 
 void addTxData(char data) {
-	add(&txBuf, data);
+    uint8_t sreg = SREG;
+    cli();
+    add(&txBuf, data);
+    SREG = sreg;
 }
 
 uint8_t getFreeBuffer() {
@@ -59,7 +62,9 @@ void setCallback(void (*callback_)(uint8_t, int8_t, int8_t, uint8_t)) {
 ISR(USART_TX_vect) {
 	UCSRB &= ~(1 << TXCIE);
 	if (callback != 0) {
-		callback(0,0,0,1);
+		void (*cb)(uint8_t, int8_t, int8_t, uint8_t) = callback;
+		callback = 0;
+		cb(0,0,0,1);
 	}
 }
 

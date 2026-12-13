@@ -14,7 +14,6 @@ struct ringBuffer {
 	volatile uint8_t ring_head;
 	volatile uint8_t ring_size;
 	volatile uint8_t ring_tail;
-	volatile uint8_t ring_elements;
 	char *ring_data;
 };
 
@@ -23,7 +22,6 @@ static inline void init_buf(struct ringBuffer *buf, uint8_t size, char * array_)
 	buf->ring_size = size;
 	buf->ring_head = 0;
 	buf->ring_tail = 0;
-	buf->ring_elements = 0;
 }
 
 static int add(struct ringBuffer *buf, char c) {
@@ -31,7 +29,6 @@ static int add(struct ringBuffer *buf, char c) {
 	if (next_head != buf->ring_tail) {
 		buf->ring_data[buf->ring_head] = c;
 		buf->ring_head = next_head;
-		buf->ring_elements++;
 		return 0;
 	}
 	else {
@@ -39,11 +36,10 @@ static int add(struct ringBuffer *buf, char c) {
 	}
 }
 
-static char remove(struct ringBuffer *buf) {
+static inline char remove(struct ringBuffer *buf) {
 	if (buf->ring_head != buf->ring_tail) {
 		uint8_t c = buf->ring_data[buf->ring_tail];
 		buf->ring_tail = (buf->ring_tail + 1) & (buf->ring_size - 1);
-		buf->ring_elements--;
 		return c;
 	}
 	else {
@@ -52,11 +48,10 @@ static char remove(struct ringBuffer *buf) {
 }
 
 static inline uint8_t elements(struct ringBuffer *buf) {
-	return buf->ring_elements;
+	return (buf->ring_head - buf->ring_tail) & (buf->ring_size - 1);
 }
 
 static inline void empty(struct ringBuffer *buf) {
-	buf->ring_elements = 0;
 	buf->ring_head = 0;
 	buf->ring_tail = 0;
 }
